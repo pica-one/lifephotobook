@@ -26,7 +26,7 @@ import { createSelection } from './selection.js';
 import { openViewer } from './viewer.js';
 import { applyChoices, choicesData, renderPhotobook, safeName } from './photobook.js';
 
-const APP_VERSION = 'Web 0.6.2';
+const APP_VERSION = 'Web 0.6.3';
 const REFRESH_THROTTLE_MS = 2 * 60 * 1000;
 
 const root = document.getElementById('app');
@@ -855,23 +855,36 @@ function bindCameraRoll(node) {
   };
 }
 
+// Fotos auswählen – wie im Tourenbuch:
+// - nicht nur "image/*,video/*", sonst öffnet Chrome auf Android die Fotoauswahl (Google Fotos), die nicht zuverlässig
+//   funktioniert und keine Originalnamen liefert. Mit einem weiteren Typ kommt die normale Dateiauswahl (Galerie usw.).
+// - Das Auswahlfeld bleibt bestehen (ausserhalb des Bildschirms, der neu gezeichnet wird): Auf dem Handy geht die
+//   Seite während der Auswahl in den Hintergrund – die Auswahl darf beim Zurückkommen nicht verloren gehen.
+const MEDIA_ACCEPT = 'image/*,video/*,application/octet-stream';
+let mediaInput = null;
+let mediaTarget = null; // Ordner-Kennung
+
 function pickMedia(node) {
-  const input = document.createElement('input');
-  input.type = 'file';
-  input.multiple = true;
-  input.accept = 'image/*,video/*';
-  input.hidden = true;
-  document.body.appendChild(input);
-  input.onchange = () => {
-    const all = [...input.files];
-    input.remove();
-    const files = all.filter((f) => f.size > 0 && (isMediaName(f.name) || /^(image|video)\//.test(f.type)));
-    if (files.length < all.length) showToast(`${all.length - files.length} Datei(en) übersprungen – nur Fotos und Videos (Dokumente unten bei «Dokumente»).`);
-    if (!files.length) return;
-    if (!navigator.onLine) return showToast('Zum Hochladen braucht es Internet.');
-    uploader.add(node.id, files);
-  };
-  input.click();
+  if (!mediaInput) {
+    mediaInput = document.createElement('input');
+    mediaInput.type = 'file';
+    mediaInput.multiple = true;
+    mediaInput.accept = MEDIA_ACCEPT;
+    mediaInput.hidden = true;
+    mediaInput.onchange = () => {
+      const all = [...mediaInput.files];
+      mediaInput.value = '';
+      if (!mediaTarget || !all.length) return;
+      const files = all.filter((f) => f.size > 0 && (isMediaName(f.name) || /^(image|video)\//.test(f.type)));
+      if (files.length < all.length) showToast(`${all.length - files.length} Datei(en) übersprungen – nur Fotos und Videos (Dokumente unten bei «Dokumente»).`);
+      if (!files.length) return;
+      if (!navigator.onLine) return showToast('Zum Hochladen braucht es Internet.');
+      uploader.add(mediaTarget, files);
+    };
+    document.body.appendChild(mediaInput);
+  }
+  mediaTarget = node.id;
+  mediaInput.click();
 }
 
 function detailsSection(node) {
