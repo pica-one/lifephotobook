@@ -9,6 +9,30 @@ import { attachZoom } from './zoom.js';
 /** Videos über dieser Grösse werden nicht geteilt (müssten ganz in den Speicher geladen werden). */
 const VIDEO_SHARE_MAX = 200 * 1024 * 1024;
 
+/** Original statt Vorschau nur bis zu dieser Grösse laden (Handy-Daten). */
+const ORIGINAL_MAX = 40 * 1024 * 1024;
+
+/** Kann der Browser das Original selbst anzeigen? (HEIC/TIFF meist nicht – dort bleibt die Vorschau) */
+function showsOriginal(p) {
+  return /\.(jpe?g|png|webp|gif|bmp)$/i.test(p.fileName);
+}
+
+/** Bild im Hintergrund laden; true, wenn es geklappt hat (höchstens 60 s warten). */
+function preload(url) {
+  return new Promise((resolve) => {
+    const im = new Image();
+    const timer = setTimeout(() => done(false), 60000);
+    function done(ok) {
+      clearTimeout(timer);
+      im.onload = im.onerror = null;
+      resolve(ok);
+    }
+    im.onload = () => done(im.naturalWidth > 0);
+    im.onerror = () => done(false);
+    im.src = url;
+  });
+}
+
 function videoType(name) {
   const ext = name.split('.').pop().toLowerCase();
   return { mov: 'video/quicktime', webm: 'video/webm', '3gp': 'video/3gpp', mkv: 'video/x-matroska', avi: 'video/x-msvideo' }[ext] ?? 'video/mp4';
@@ -75,9 +99,19 @@ export function openViewer({ photos, start, drive, thumbs, onRemove, onRestore, 
       v.onerror = () => showMsg(stage, 'Dieses Video kann der Browser nicht abspielen – mit ⬇ herunterladen und im Video-Player öffnen.');
     } else {
       const img = stage.querySelector('img');
-      img.src = bigUrls.get(p.oneDriveItemId) ?? known?.large ?? known?.thumb ?? '';
+      // Zuerst, was schon da ist (grosses Bild, 800-px- oder kleine Vorschau); geht das nicht, die nächstkleinere
+      const first = [bigUrls.get(p.oneDriveItemId), known?.large, known?.thumb].filter(Boolean);
+      let tryNo = 0;
+      img.onerror = () => {
+        if (++tryNo < first.length) img.src = first[tryNo];
+      };
+      img.src = first[0] ?? '';
+      // Grosses Bild erst einsetzen, wenn es wirklich geladen ist – sonst bleibt die Vorschau stehen
       loadBig(p).then((url) => {
-        if (url && photos[index] === p) img.src = url;
+        if (url && photos[index] === p && img.isConnected && img.src !== url) {
+          img.onerror = null;
+          img.src = url;
+        }
       });
       // Zoomen (zwei Finger, Doppeltipp, Mausrad) und Wischen; beim Video nicht: dort wischt man auf der Zeitleiste
       attachZoom(stage, img, { onSwipe: go, onClose: () => close() });
@@ -93,18 +127,31 @@ export function openViewer({ photos, start, drive, thumbs, onRemove, onRestore, 
     m.hidden = false;
   }
 
-  async function loadBig(p) {
-    if (bigUrls.has(p.oneDriveItemId)) return bigUrls.get(p.oneDriveItemId);
-    try {
-      const url = await drive.thumbnailUrl(p.oneDriveItemId, 'c2048x2048');
-      if (url) {
-        bigUrls.set(p.oneDriveItemId, url);
-        new Image().src = url;
-      }
-      return url;
-    } catch {
-      return null;
+  /**
+   * Grosses Bild: 2048-px-Vorschau von OneDrive. Bei grossen Kamerafotos liefert OneDrive die manchmal nicht
+   * (Fehler oder leer) – dann das Original, wenn der Browser es anzeigen kann (wie beim Herunterladen).
+   * Gibt nur eine Adresse zurück, die sich wirklich laden liess (sonst null → die Vorschau bleibt).
+   */
+  const bigLoads = new Map();
+  function loadBig(p) {
+    if (!bigLoads.has(p.oneDriveItemId)) {
+      const job = (async () => {
+        const id = p.oneDriveItemId;
+        const big = await drive.thumbnailUrl(id, 'c2048x2048').catch(() => null);
+        if (big && (await preload(big))) return big;
+        if (showsOriginal(p) && !(p.size > ORIGINAL_MAX)) {
+          const original = await drive.downloadUrl(id).catch(() => null);
+          if (original && (await preload(original))) return original;
+        }
+        return null;
+      })();
+      bigLoads.set(p.oneDriveItemId, job);
+      job.then((url) => {
+        if (url) bigUrls.set(p.oneDriveItemId, url);
+        else bigLoads.delete(p.oneDriveItemId); // beim nächsten Mal nochmals versuchen
+      });
     }
+    return bigLoads.get(p.oneDriveItemId);
   }
 
   function go(delta) {
@@ -166,7 +213,8 @@ export function openViewer({ photos, start, drive, thumbs, onRemove, onRestore, 
         blob = url ? await fetch(url).then((r) => r.blob()) : null;
       }
       if (!blob) return showToast('Foto konnte nicht geladen werden.');
-      const name = p.fileName.replace(/\.[^.]+$/, '') + '.jpg';
+      // Vorschau von OneDrive ist JPEG; wurde das Original genommen, bleibt der Originalname
+      const name = !blob.type || blob.type === 'image/jpeg' ? p.fileName.replace(/\.[^.]+$/, '') + '.jpg' : p.fileName;
       const file = new File([blob], name, { type: blob.type || 'image/jpeg' });
       if (navigator.canShare({ files: [file] })) await navigator.share({ files: [file] });
       else showToast('Teilen wird von diesem Browser nicht unterstützt.');
