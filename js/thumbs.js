@@ -52,11 +52,39 @@ export function fillThumbs(rootEl) {
 function show(img) {
   const id = img.dataset.item;
   if (fresh(id)) {
-    img.src = thumbs.get(id).thumb;
+    setSrc(img, thumbs.get(id).thumb);
     return;
   }
   queue.push(img);
   pump();
+}
+
+/** Wie oft ein Vorschaubild nach einem Fehler neu geholt wird (mit frischer Adresse von OneDrive). */
+const RETRIES = 2;
+
+/**
+ * Bild setzen. Lädt es nicht (Adresse abgelaufen, OneDrive kurz überlastet …): gemerkte Adresse vergessen und nach
+ * einer kurzen Pause eine frische holen. Geht es trotzdem nicht, wird das Bild versteckt – das Feld bleibt grau
+ * statt das Zeichen für ein kaputtes Bild zu zeigen.
+ */
+function setSrc(img, url) {
+  img.style.visibility = '';
+  img.onload = () => {
+    img.dataset.tries = '0';
+  };
+  img.onerror = () => {
+    const tries = Number(img.dataset.tries ?? 0);
+    img.style.visibility = 'hidden';
+    thumbs.delete(img.dataset.item);
+    if (tries >= RETRIES || !img.isConnected) return;
+    img.dataset.tries = String(tries + 1);
+    setTimeout(() => {
+      if (!img.isConnected) return;
+      queue.push(img);
+      pump();
+    }, 1500 * (tries + 1));
+  };
+  img.src = url;
 }
 
 function pump() {
@@ -66,7 +94,9 @@ function pump() {
     active++;
     load(img.dataset.item)
       .then((url) => {
-        if (url && img.isConnected) img.src = url;
+        if (!img.isConnected) return;
+        if (url) setSrc(img, url);
+        else img.style.visibility = 'hidden'; // kein Vorschaubild auf OneDrive: grau statt kaputt
       })
       .finally(() => {
         active--;
@@ -85,3 +115,19 @@ async function load(id) {
     return null; // einzelnes fehlendes Bild: bleibt grau
   }
 }
+
+/**
+ * Handy: War die App lange im Hintergrund, sind die Adressen der schon gezeigten Bilder evtl. abgelaufen.
+ * Beim Zurückkommen werden Bilder, die nicht geladen sind, neu geholt.
+ */
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  document.querySelectorAll('img[data-item]').forEach((img) => {
+    if (img.getAttribute('src') && img.complete && img.naturalWidth === 0) {
+      img.dataset.tries = '0';
+      thumbs.delete(img.dataset.item);
+      queue.push(img);
+    }
+  });
+  pump();
+});

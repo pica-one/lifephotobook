@@ -26,7 +26,7 @@ import { createSelection } from './selection.js';
 import { openViewer } from './viewer.js';
 import { applyChoices, choicesData, renderPhotobook, safeName } from './photobook.js';
 
-const APP_VERSION = 'Web 0.6.4';
+const APP_VERSION = 'Web 0.6.5';
 const REFRESH_THROTTLE_MS = 2 * 60 * 1000;
 
 const root = document.getElementById('app');

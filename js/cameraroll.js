@@ -123,6 +123,8 @@ export function openCameraRoll({ drive, dates, names, onCopy }) {
       </div>`;
     const body = box.querySelector('.picker-body');
     if (body) body.scrollTop = scroll;
+    // Vorschaubild lädt nicht: grau lassen statt das Zeichen für ein kaputtes Bild
+    box.querySelectorAll('.cell img').forEach((img) => (img.onerror = () => (img.style.visibility = 'hidden')));
 
     box.querySelector('[data-close]').onclick = close;
     box.querySelectorAll('[data-filter]').forEach((b) => {
