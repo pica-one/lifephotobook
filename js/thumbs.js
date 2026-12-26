@@ -19,18 +19,26 @@ function fresh(id) {
   return t && Date.now() - t.at < MAX_AGE_MS;
 }
 
-/** Alle Vorschaubilder eines Ordners mit einer Anfrage holen (für das Fotoraster). */
-export async function loadFolder(folderId) {
-  if (Date.now() - (folderLoaded.get(folderId) ?? 0) < MAX_AGE_MS) return;
-  folderLoaded.set(folderId, Date.now());
-  try {
-    for (const item of await drive.listWithThumbnails(folderId)) {
-      if (item.thumb) thumbs.set(item.id, { thumb: item.thumb, large: item.large, at: Date.now() });
+/**
+ * Alle Vorschaubilder eines Ordners mit einer Anfrage holen (für das Fotoraster und die Titelbilder).
+ * Diese Adressen funktionieren zuverlässig – einzeln angefragte (thumbnailUrl) lieferten teils Adressen, die nicht laden.
+ * Läuft das Laden schon, warten alle auf dasselbe Ergebnis.
+ */
+export function loadFolder(folderId) {
+  const known = folderLoaded.get(folderId);
+  if (known && Date.now() - known.at < MAX_AGE_MS) return known.job;
+  const job = (async () => {
+    try {
+      for (const item of await drive.listWithThumbnails(folderId)) {
+        if (item.thumb) thumbs.set(item.id, { thumb: item.thumb, large: item.large, at: Date.now() });
+      }
+    } catch (e) {
+      folderLoaded.delete(folderId);
+      console.warn('Vorschaubilder', e);
     }
-  } catch (e) {
-    folderLoaded.delete(folderId);
-    console.warn('Vorschaubilder', e);
-  }
+  })();
+  folderLoaded.set(folderId, { at: Date.now(), job });
+  return job;
 }
 
 /** Bilder mit data-item in diesem Bereich füllen, sobald sie sichtbar werden. */
@@ -76,6 +84,7 @@ function setSrc(img, url) {
     const tries = Number(img.dataset.tries ?? 0);
     img.style.visibility = 'hidden';
     thumbs.delete(img.dataset.item);
+    if (img.dataset.folder) folderLoaded.delete(img.dataset.folder); // Ordnerliste beim nächsten Versuch frisch holen
     if (tries >= RETRIES || !img.isConnected) return;
     img.dataset.tries = String(tries + 1);
     setTimeout(() => {
@@ -92,7 +101,7 @@ function pump() {
     const img = queue.shift();
     if (!img.isConnected) continue;
     active++;
-    load(img.dataset.item)
+    load(img.dataset.item, img.dataset.folder)
       .then((url) => {
         if (!img.isConnected) return;
         if (url) setSrc(img, url);
@@ -105,8 +114,13 @@ function pump() {
   }
 }
 
-async function load(id) {
+async function load(id, folderId) {
   if (fresh(id)) return thumbs.get(id).thumb;
+  // Titelbild: über die Liste seines Ordners (wie im Fotoraster), nur notfalls einzeln
+  if (folderId) {
+    await loadFolder(folderId);
+    if (fresh(id)) return thumbs.get(id).thumb;
+  }
   try {
     const url = await drive.thumbnailUrl(id, 'c400x400');
     if (url) thumbs.set(id, { thumb: url, large: null, at: Date.now() });
@@ -126,6 +140,7 @@ document.addEventListener('visibilitychange', () => {
     if (img.getAttribute('src') && img.complete && img.naturalWidth === 0) {
       img.dataset.tries = '0';
       thumbs.delete(img.dataset.item);
+      if (img.dataset.folder) folderLoaded.delete(img.dataset.folder);
       queue.push(img);
     }
   });

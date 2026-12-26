@@ -26,7 +26,7 @@ import { createSelection } from './selection.js';
 import { openViewer } from './viewer.js';
 import { applyChoices, choicesData, renderPhotobook, safeName } from './photobook.js';
 
-const APP_VERSION = 'Web 0.6.5';
+const APP_VERSION = 'Web 0.6.6';
 const REFRESH_THROTTLE_MS = 2 * 60 * 1000;
 
 const root = document.getElementById('app');
@@ -336,7 +336,7 @@ function eventCard(node, withPath) {
   const place = node.details?.place?.value;
   const rating = node.details?.rating?.value ?? 0;
   return `<a class="card ev" href="#/f/${encodeURIComponent(node.id)}">
-    <span class="cover">${cover ? `<img data-item="${esc(cover.id)}" alt="" loading="lazy">` : icon('folder', 32)}</span>
+    <span class="cover">${cover ? `<img data-item="${esc(cover.id)}" data-folder="${esc(cover.parentId ?? '')}" alt="" loading="lazy">` : icon('folder', 32)}</span>
     <div class="body">
       ${withPath && parents.length ? `<div class="path">${esc(parents.map(pretty).join(' › '))}</div>` : ''}
       <div class="name">${esc(pretty(node.name))}${rating ? ` <span class="stars small">${stars(rating)}</span>` : ''}</div>
