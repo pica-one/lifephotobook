@@ -4,7 +4,7 @@
 //         #/fotobuch Fotobücher · #/fotobuch/<id> Fotobuch-Entwurf · #/fotobuch-neu[/<Ordner>] neues Fotobuch
 
 import * as auth from './auth.js';
-import { createBook, deleteDraft, detailsMap, drafts, favorites, allPeople, hasDetails, photoFlagsMap, setDraft, setFavorite, setPhotoFlag } from './book.js';
+import { createBook, deleteDraft, detailsMap, drafts, favorites, allPeople, allTags, hasDetails, photoFlagsMap, setDraft, setFavorite, setPhotoFlag, setPhotoTags } from './book.js';
 import { APP_NAME, CLIENT_ID } from './config.js';
 import { renderCreate } from './create.js';
 import { renderEdit } from './edit.js';
@@ -26,7 +26,7 @@ import { createSelection } from './selection.js';
 import { openViewer } from './viewer.js';
 import { applyChoices, choicesData, renderPhotobook, safeName } from './photobook.js';
 
-const APP_VERSION = 'Web 0.6.6';
+const APP_VERSION = 'Web 0.7';
 const REFRESH_THROTTLE_MS = 2 * 60 * 1000;
 
 const root = document.getElementById('app');
@@ -383,7 +383,7 @@ function renderSearch() {
       : '';
   root.innerHTML = `
     ${topbar(APP_NAME)}${tabs('suche')}${statusLines()}
-    <label class="search">${icon('search', 20)}<input id="search" type="search" placeholder="Ort, Name, Person, Notizen …" value="${esc(q.text)}" aria-label="Suchen" autocomplete="off"></label>
+    <label class="search">${icon('search', 20)}<input id="search" type="search" placeholder="Ort, Name, Person, Notizen, #Stichwort …" value="${esc(q.text)}" aria-label="Suchen" autocomplete="off"></label>
     <div class="filters">
       <div class="filter"><div class="chips">
         <button class="chip${q.likedOnly ? ' on' : ''}" data-liked aria-pressed="${q.likedOnly}">♥ Nur Fotos mit Herz</button>
@@ -392,6 +392,15 @@ function renderSearch() {
       ${chipRow('Thema', 'theme', o.themes, pretty)}
       ${chipRow('Jahr', 'year', o.years)}
       ${chipRow('Person', 'person', o.people)}
+      ${(() => {
+        const tags = allTags(book.current()).slice(0, 20);
+        const now = q.text.trim().toLowerCase();
+        return tags.length
+          ? `<div class="filter"><div class="filterlabel">Stichwort</div><div class="chips">${tags
+              .map((t) => `<button class="chip${now === `#${t.toLowerCase()}` ? ' on' : ''}" data-tag="${esc(t)}">#${esc(t)}</button>`)
+              .join('')}</div></div>`
+          : '';
+      })()}
       ${o.themes.length ? chipRow('Bewertung', 'minRating', RATINGS.map(([n]) => n), (n) => RATINGS.find(([m]) => m === n)[1]) : ''}
     </div>
     <div id="results"></div>`;
@@ -415,6 +424,13 @@ function renderSearch() {
       const key = b.dataset.filter;
       const v = key === 'minRating' ? Number(b.dataset.value) : b.dataset.value;
       q[key] = q[key] === v ? emptyQuery()[key] : v; // nochmals antippen = Filter weg
+      render();
+    };
+  });
+  root.querySelectorAll('[data-tag]').forEach((b) => {
+    b.onclick = () => {
+      const t = `#${b.dataset.tag}`;
+      q.text = q.text.trim().toLowerCase() === t.toLowerCase() ? '' : t; // nochmals antippen = weg
       render();
     };
   });
@@ -463,8 +479,7 @@ function drawResults() {
           start: Number(b.dataset.hit),
           drive,
           thumbs,
-          onLike: (p, liked) => flagPhotos([p.id], 'liked', liked),
-          onRemove: (p) => flagPhotos([p.id], 'hidden', true),
+          ...photoActions(),
         });
     });
     box.querySelector('[data-select-on]')?.addEventListener('click', () => selection.start('suche'));
@@ -472,8 +487,21 @@ function drawResults() {
     selection.mount(box, 'suche', { cells: '[data-hit]', attr: 'data-hit', items: all, folderOf: (m) => folderOf.get(m.id), name: 'Fotos mit Herz' });
   } else {
     selection.stop(true);
-    box.innerHTML = `${isEmptyQuery(q) ? '' : `<p class="count">${hits.length === 1 ? '1 Treffer' : `${hits.length} Treffer`}</p>`}
-      <div class="section"><div class="cards">${hits.map((h) => eventCard(h.node, true)).join('')}</div></div>`;
+    // Fotos mit passendem Stichwort (z. B. «Dino») zuerst, dann die passenden Events
+    const tagHits = hits.filter((h) => h.tagged.length);
+    const allTagged = tagHits.flatMap((h) => h.tagged);
+    const events = hits.filter((h) => h.nodeMatch);
+    let i = 0;
+    box.innerHTML = `${allTagged.length ? `<p class="count">${allTagged.length === 1 ? '1 Foto' : `${allTagged.length} Fotos`} mit Stichwort</p>
+      ${tagHits.map((h) => `<div class="section">
+        <a class="hitlink" href="#/f/${encodeURIComponent(h.node.id)}">${h.node.names.length > 1 ? `<span class="muted">${esc(h.node.names.slice(0, -1).map(pretty).join(' › '))} › </span>` : ''}${esc(pretty(h.node.name))}</a>
+        <div class="grid">${grid(h.tagged, 'data-taghit', false, (i += h.tagged.length) - h.tagged.length)}</div>
+      </div>`).join('')}` : ''}
+      ${events.length ? `${isEmptyQuery(q) ? '' : `<p class="count">${events.length === 1 ? '1 Event' : `${events.length} Events`}</p>`}
+      <div class="section"><div class="cards">${events.map((h) => eventCard(h.node, true)).join('')}</div></div>` : ''}`;
+    box.querySelectorAll('[data-taghit]').forEach((b) => {
+      b.onclick = () => openViewer({ photos: toViewer(allTagged), start: Number(b.dataset.taghit), drive, thumbs, ...photoActions() });
+    });
   }
   fillThumbs(box);
 }
@@ -681,8 +709,7 @@ function renderFolder(id) {
         start: Number(b.dataset.photo),
         drive,
         thumbs,
-        onLike: (p, liked) => flagPhotos([p.id], 'liked', liked),
-        onRemove: (p) => flagPhotos([p.id], 'hidden', true),
+        ...photoActions(),
       });
   });
   root.querySelectorAll('[data-hidden-photo]').forEach((b) => {
@@ -774,14 +801,28 @@ function grid(list, attr, withGridDiv = true, offset = 0) {
       const i = j + offset;
       const video = isVideoName(m.name);
       const liked = isLiked(m);
-      return `<button class="cell${video ? ' video' : ''}" ${attr}="${i}" aria-label="${esc(m.name)}${video ? ' (Video)' : ''}${liked ? ' (gefällt mir)' : ''}"><img data-item="${esc(m.id)}" alt="" loading="lazy">${video ? '<span class="play" aria-hidden="true">▶</span>' : ''}${liked ? '<span class="heart" aria-hidden="true">♥</span>' : ''}</button>`;
+      const tags = m.tags ?? [];
+      return `<button class="cell${video ? ' video' : ''}" ${attr}="${i}" aria-label="${esc(m.name)}${video ? ' (Video)' : ''}${liked ? ' (gefällt mir)' : ''}${tags.length ? ` (Stichworte: ${esc(tags.join(', '))})` : ''}"><img data-item="${esc(m.id)}" data-folder="${esc(m.parentId ?? '')}" alt="" loading="lazy">${video ? '<span class="play" aria-hidden="true">▶</span>' : ''}${liked ? '<span class="heart" aria-hidden="true">♥</span>' : ''}${tags.length ? '<span class="tagmark" aria-hidden="true">#</span>' : ''}</button>`;
     })
     .join('');
   return withGridDiv ? `<div class="grid">${cells}</div>` : cells;
 }
 
 function toViewer(list) {
-  return list.map((m) => ({ id: m.id, fileName: m.name, oneDriveItemId: m.id, liked: m.liked, size: m.size }));
+  return list.map((m) => ({ id: m.id, fileName: m.name, oneDriveItemId: m.id, liked: m.liked, size: m.size, tags: m.tags ?? [] }));
+}
+
+/** Was man im Betrachter mit einem Foto machen kann: Herz, Ausblenden, Stichworte. */
+function photoActions() {
+  return {
+    onLike: (p, liked) => flagPhotos([p.id], 'liked', liked),
+    onRemove: (p) => flagPhotos([p.id], 'hidden', true),
+    onTags: async (p, tags) => {
+      await book.update((d) => setPhotoTags(d, p.id, tags, Date.now()));
+      syncSoon();
+    },
+    suggestTags: () => allTags(book.current()),
+  };
 }
 
 /** Herz oder Ausblenden speichern (im Browser sofort, Daten-Datei kurz danach). */

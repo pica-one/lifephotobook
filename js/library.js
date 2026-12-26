@@ -90,7 +90,7 @@ export function buildLibrary(items, rootId, details = new Map(), flags = new Map
         }
       } else if (c.size > 0 && isMediaName(c.name)) {
         const f = flags.get(c.id);
-        const m = { ...c, date: mediaDate(c), liked: f?.liked ?? null };
+        const m = { ...c, date: mediaDate(c), liked: f?.liked ?? null, tags: f?.tags?.value ?? [] };
         (f?.hidden?.value === true ? node.hidden : node.media).push(m);
       }
     }

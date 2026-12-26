@@ -2,7 +2,7 @@
 // nach aus (nie zwei gleichzeitig) und speichert sie. Bildschirme werden über subscribe() informiert.
 // Dazu die Änderungs-Funktionen (rein, gut testbar) – wie tourbook.js im Tourenbuch.
 
-import { FOLDER_FIELDS } from './format.js';
+import { FOLDER_FIELDS, tagList } from './format.js';
 import { stableStringify } from './merge.js';
 
 export function createBook(persist) {
@@ -102,6 +102,32 @@ export function setPhotoFlag(doc, ids, field, value, now) {
     }
   }
   return changed ? { ...doc, photos } : doc;
+}
+
+// ---------- Fotos: Stichworte (z. B. «Dino», «Rutsche») ----------
+
+/** Stichworte eines Fotos setzen (ganze Liste). Gleich wie vorher → gleiches doc. */
+export function setPhotoTags(doc, id, tags, now) {
+  const value = tagList(tags);
+  const old = doc.photos.find((p) => p.id === id);
+  const before = old?.tags?.value ?? [];
+  if (before.length === value.length && before.every((t, i) => t === value[i])) return doc;
+  if (!old) return value.length ? { ...doc, photos: [...doc.photos, { id, tags: { value, changed: now } }] } : doc;
+  return { ...doc, photos: doc.photos.map((p) => (p.id === id ? { ...p, tags: { value, changed: now } } : p)) };
+}
+
+/** Alle schon benutzten Stichworte (häufige zuerst) – für die Vorschläge. */
+export function allTags(doc) {
+  const count = new Map();
+  for (const p of doc?.photos ?? []) {
+    for (const t of p.tags?.value ?? []) {
+      const key = t.toLowerCase();
+      const e = count.get(key) ?? { name: t, n: 0 };
+      e.n++;
+      count.set(key, e);
+    }
+  }
+  return [...count.values()].sort((a, b) => b.n - a.n || a.name.localeCompare(b.name, 'de')).map((e) => e.name);
 }
 
 // ---------- Personen (Begleitung) ----------

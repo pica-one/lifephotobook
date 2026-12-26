@@ -74,7 +74,9 @@ function mergePeople(local, remote) {
 /** Lässt alte Löschnotizen und alte leere Foto-Einträge weg. */
 export function prune(doc, now) {
   const limit = now - MAX_AGE_MS;
-  const emptyAndOld = (p) => PHOTO_FIELDS.every((f) => !p[f] || (p[f].value === false && p[f].changed < limit));
+  // leer = kein Herz, nicht ausgeblendet, keine Stichworte
+  const empty = (v) => v === false || v == null || (Array.isArray(v) && !v.length);
+  const emptyAndOld = (p) => PHOTO_FIELDS.every((f) => !p[f] || (empty(p[f].value) && p[f].changed < limit));
   return {
     ...doc,
     photos: doc.photos.filter((p) => !emptyAndOld(p)),

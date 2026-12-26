@@ -4,12 +4,16 @@
 // Felder sind { value, changed }; fehlt ein Feld, ist es undefined.
 
 export const FORMAT = 'lifephotobook-daten';
-export const VERSION = 1;
+/**
+ * Version 2 = Fotos können Stichworte (tags) haben. Geschrieben wird 2 nur, wenn wirklich Stichworte da sind:
+ * Eine ältere App (Version 1) liest so eine Datei nicht (Meldung «neu laden») und kann die Stichworte nicht verlieren.
+ */
+export const VERSION = 2;
 
 export const STATUS = ['LAUFEND', 'ABGESCHLOSSEN'];
 export const NAME_FORMATS = ['NAME', 'JAHR_NAME', 'DATUM_NAME', 'JAHR', 'DATUM'];
 export const FOLDER_FIELDS = ['path', 'dates', 'place', 'people', 'rating', 'notes', 'status', 'nameFormat'];
-export const PHOTO_FIELDS = ['liked', 'hidden'];
+export const PHOTO_FIELDS = ['liked', 'hidden', 'tags'];
 export const PHOTOBOOK_FIELDS = ['name', 'config', 'saved'];
 
 /** Verständlicher Fehler beim Lesen der Daten-Datei. */
@@ -24,7 +28,7 @@ export function encode(doc) {
   if (doc.settings.oneDriveRoot) settings.oneDriveRoot = stamped(doc.settings.oneDriveRoot);
   const root = {
     format: FORMAT,
-    version: VERSION,
+    version: doc.photos.some((p) => p.tags?.value?.length) ? 2 : 1,
     savedAt: doc.savedAt,
     ...(doc.savedBy != null ? { savedBy: doc.savedBy } : {}),
     settings,
@@ -91,7 +95,9 @@ export function decode(fileText) {
     const id = str(p?.id);
     if (!id) continue;
     const photo = { id };
-    for (const k of PHOTO_FIELDS) field(p, k, photo, (v) => v === true);
+    field(p, 'liked', photo, (v) => v === true);
+    field(p, 'hidden', photo, (v) => v === true);
+    field(p, 'tags', photo, tagList);
     photos.push(photo);
   }
 
@@ -129,6 +135,15 @@ function text(v) {
 }
 function names(v) {
   return Array.isArray(v) ? v.filter((n) => typeof n === 'string').map((n) => n.trim()).filter(Boolean) : [];
+}
+/** Stichworte eines Fotos: ohne «#», ohne doppelte (Gross-/Kleinschreibung egal). */
+export function tagList(v) {
+  const out = [];
+  for (const t of names(v)) {
+    const clean = t.replace(/^#+/, '').replace(/\s+/g, ' ').trim();
+    if (clean && !out.some((x) => x.toLowerCase() === clean.toLowerCase())) out.push(clean);
+  }
+  return out;
 }
 function obj(v) {
   return v && typeof v === 'object' && !Array.isArray(v) ? v : null;

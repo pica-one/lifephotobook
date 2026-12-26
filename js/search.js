@@ -51,12 +51,27 @@ export function likedPhotos(node) {
 }
 
 /**
- * Suchen. Ergebnis: [{ node, liked }] in der Reihenfolge der Zeitleiste (neueste zuerst).
+ * Fotos mit passendem Stichwort: mindestens ein Suchwort steckt in den Stichworten des Fotos, die übrigen Wörter
+ * dürfen auch im Ordner stehen («dino sardinien» findet den Dino aus dem Ordner Sardinien).
+ */
+export function taggedPhotos(node, words, nodeText = searchText(node)) {
+  if (!words.length) return [];
+  return node.media.filter((m) => {
+    if (!m.tags?.length) return false;
+    const t = normalize(m.tags.join(' \n '));
+    return words.some((w) => t.includes(w)) && words.every((w) => t.includes(w) || nodeText.includes(w));
+  });
+}
+
+/**
+ * Suchen. Ergebnis: [{ node, liked, tagged, nodeMatch }] in der Reihenfolge der Zeitleiste (neueste zuerst).
  * liked = Fotos mit Herz in diesem Ordner (nur gefüllt bei likedOnly).
+ * tagged = Fotos, deren Stichworte zum Suchtext passen; nodeMatch = der Ordner selbst passt zum Suchtext.
+ * «#» vor einem Wort ist erlaubt («#dino»).
  */
 export function search(lib, q) {
   if (!lib) return [];
-  const words = normalize(q.text).split(/\s+/).filter(Boolean);
+  const words = normalize(q.text).replace(/#/g, ' ').split(/\s+/).filter(Boolean);
   const person = q.person ? normalize(q.person) : null;
   const out = [];
   for (const node of candidates(lib)) {
@@ -64,16 +79,22 @@ export function search(lib, q) {
     if (q.year && !yearsOf(node).includes(q.year)) continue;
     if (person && !(node.details?.people?.value ?? []).some((p) => normalize(p) === person)) continue;
     if (q.minRating && (node.details?.rating?.value ?? 0) < q.minRating) continue;
+    let nodeMatch = true;
+    let tagged = [];
     if (words.length) {
       const t = searchText(node);
-      if (!words.every((w) => t.includes(w))) continue;
+      nodeMatch = words.every((w) => t.includes(w));
+      tagged = taggedPhotos(node, words, t);
+      if (!nodeMatch && !tagged.length) continue;
     }
     let liked = [];
     if (q.likedOnly) {
       liked = likedPhotos(node);
+      // nur über Stichworte gefunden: nur die passenden Fotos mit Herz
+      if (!nodeMatch) liked = liked.filter((m) => tagged.includes(m));
       if (!liked.length) continue;
     }
-    out.push({ node, liked });
+    out.push({ node, liked, tagged, nodeMatch });
   }
   return out.sort((a, b) => cmp(b.node.sortDate ?? '', a.node.sortDate ?? '') || a.node.name.localeCompare(b.node.name, 'de', { numeric: true }));
 }

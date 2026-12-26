@@ -44,9 +44,11 @@ function videoType(name) {
  * onRemove(photo): optional, "Aus Event entfernen" (nur ausblenden)
  * onRestore(photo): optional, ausgeblendetes Foto wieder einblenden
  * onLike(photo, liked): optional, Herz "gefällt mir" (für das Fotobuch)
+ * onTags(photo, tags): optional, Stichworte des Fotos speichern (z. B. «Dino»); suggestTags() → schon benutzte
  */
-export function openViewer({ photos, start, drive, thumbs, onRemove, onRestore, onLike }) {
+export function openViewer({ photos, start, drive, thumbs, onRemove, onRestore, onLike, onTags, suggestTags = () => [] }) {
   let index = start;
+  let tagsOpen = false;
   const bigUrls = new Map();
 
   const el = document.createElement('div');
@@ -69,6 +71,7 @@ export function openViewer({ photos, start, drive, thumbs, onRemove, onRestore, 
         <button class="iconbtn" data-v="close" aria-label="Schliessen">${icon('close')}</button>
         <span class="viewer-title">${esc(p.fileName)}<small>${index + 1} / ${photos.length}${video ? ' · Video' : ''}</small></span>
         ${onLike && !doc ? `<button class="iconbtn like${isLiked(p) ? ' on' : ''}" data-v="like" aria-pressed="${isLiked(p)}" aria-label="Gefällt mir">${isLiked(p) ? '♥' : '♡'}</button>` : ''}
+        ${onTags && !doc ? `<button class="iconbtn hash${p.tags?.length ? ' on' : ''}" data-v="tags" aria-label="Stichworte" title="Stichworte (z. B. Dino, Rutsche)">#</button>` : ''}
         ${canShare && !doc ? `<button class="iconbtn" data-v="share" aria-label="Teilen">${icon('share')}</button>` : ''}
         <button class="iconbtn" data-v="download" aria-label="Original herunterladen">${icon('download')}</button>
         ${onRemove ? `<button class="iconbtn" data-v="remove" aria-label="Ausblenden (bleibt auf OneDrive)" title="Ausblenden (bleibt auf OneDrive)">${icon('hide')}</button>` : ''}
@@ -79,7 +82,9 @@ export function openViewer({ photos, start, drive, thumbs, onRemove, onRestore, 
           ? `<video controls playsinline preload="metadata" ${known?.large || known?.thumb ? `poster="${esc(known.large ?? known.thumb)}"` : ''}></video><p class="viewer-msg" hidden></p>`
           : `<img alt="${esc(p.fileName)}" draggable="false">`
       }</div>
-      ${photos.length > 1 ? `<button class="viewer-nav prev" data-v="prev" aria-label="Vorheriges">‹</button><button class="viewer-nav next" data-v="next" aria-label="Nächstes">›</button>` : ''}`;
+      ${photos.length > 1 ? `<button class="viewer-nav prev" data-v="prev" aria-label="Vorheriges">‹</button><button class="viewer-nav next" data-v="next" aria-label="Nächstes">›</button>` : ''}
+      ${p.tags?.length && !tagsOpen ? `<div class="viewer-tags">${p.tags.map((t) => `<button class="tagchip" data-v="tags">#${esc(t)}</button>`).join('')}</div>` : ''}
+      ${tagsOpen ? tagEditor(p) : ''}`;
     el.querySelectorAll('[data-v]').forEach((b) => (b.onclick = (e) => {
       e.stopPropagation();
       action(b.dataset.v);
@@ -118,6 +123,70 @@ export function openViewer({ photos, start, drive, thumbs, onRemove, onRestore, 
     }
     // Nachbarn vorausladen (nur Fotos)
     [index - 1, index + 1].forEach((i) => photos[i] && !isVideoName(photos[i].fileName) && loadBig(photos[i]));
+    if (tagsOpen) bindTagEditor(p);
+  }
+
+  // ---------- Stichworte ----------
+
+  function tagEditor(p) {
+    const mine = p.tags ?? [];
+    const has = (t) => mine.some((x) => x.toLowerCase() === t.toLowerCase());
+    const ideas = suggestTags().filter((t) => !has(t)).slice(0, 12);
+    return `<div class="tagedit" role="dialog" aria-label="Stichworte">
+      <div class="tagedit-head"><b>Stichworte</b><span class="muted">z. B. Dino, Rutsche – damit die Suche das Foto findet</span></div>
+      <div class="tagedit-list">${mine.length
+        ? mine.map((t, i) => `<span class="tagchip on">#${esc(t)}<button type="button" data-untag="${i}" aria-label="${esc(t)} entfernen">×</button></span>`).join('')
+        : '<span class="muted">Noch keine</span>'}</div>
+      <form class="tagedit-add" autocomplete="off">
+        <input id="tagInput" placeholder="Neues Stichwort" aria-label="Neues Stichwort" enterkeyhint="done">
+        <button type="submit" class="btn small">Hinzufügen</button>
+      </form>
+      ${ideas.length ? `<div class="tagedit-ideas">${ideas.map((t) => `<button type="button" class="tagchip" data-addtag="${esc(t)}">+ ${esc(t)}</button>`).join('')}</div>` : ''}
+      <button type="button" class="btn outline wide" data-tagsdone>Fertig</button>
+    </div>`;
+  }
+
+  function bindTagEditor(p) {
+    const box = el.querySelector('.tagedit');
+    const input = box.querySelector('#tagInput');
+    // Vorschläge passend zum Getippten filtern
+    input.oninput = () => {
+      const q = input.value.trim().toLowerCase().replace(/^#/, '');
+      box.querySelectorAll('[data-addtag]').forEach((b) => (b.hidden = !!q && !b.dataset.addtag.toLowerCase().includes(q)));
+    };
+    box.querySelector('form').onsubmit = (e) => {
+      e.preventDefault();
+      const words = input.value.split(',').map((w) => w.trim()).filter(Boolean);
+      if (words.length) saveTags(p, [...(p.tags ?? []), ...words], true);
+      else input.focus();
+    };
+    box.querySelectorAll('[data-addtag]').forEach((b) => (b.onclick = () => saveTags(p, [...(p.tags ?? []), b.dataset.addtag], true)));
+    box.querySelectorAll('[data-untag]').forEach((b) => (b.onclick = () => saveTags(p, (p.tags ?? []).filter((_, i) => i !== Number(b.dataset.untag)))));
+    box.querySelector('[data-tagsdone]').onclick = () => {
+      if (input.value.trim()) box.querySelector('form').requestSubmit();
+      closeTags();
+    };
+    // Klicks im Fenster sollen nicht ans Foto weitergehen (Wischen/Zoomen)
+    box.addEventListener('pointerdown', (e) => e.stopPropagation());
+    if (!(p.tags ?? []).length) setTimeout(() => input.focus(), 50);
+  }
+
+  async function saveTags(p, list, refocus = false) {
+    const clean = [];
+    for (const t of list) {
+      const c = String(t).replace(/^#+/, '').replace(/\s+/g, ' ').trim();
+      if (c && !clean.some((x) => x.toLowerCase() === c.toLowerCase())) clean.push(c);
+    }
+    // sofort anzeigen, gespeichert und abgeglichen wird im Hintergrund
+    photos[index] = { ...p, tags: clean };
+    draw();
+    if (refocus) el.querySelector('#tagInput')?.focus();
+    await onTags(p, clean);
+  }
+
+  function closeTags() {
+    tagsOpen = false;
+    draw();
   }
 
   function showMsg(stage, text) {
@@ -175,6 +244,10 @@ export function openViewer({ photos, start, drive, thumbs, onRemove, onRestore, 
         showToast(e.message);
       }
     } else if (a === 'share') share(p);
+    else if (a === 'tags') {
+      tagsOpen = !tagsOpen;
+      draw();
+    }
     else if (a === 'like') {
       const liked = !isLiked(p);
       // sofort anzeigen, gespeichert und abgeglichen wird im Hintergrund
@@ -242,6 +315,11 @@ export function openViewer({ photos, start, drive, thumbs, onRemove, onRestore, 
   }
 
   function onKey(e) {
+    // Beim Eintippen von Stichworten: Pfeiltasten bewegen den Cursor, Escape schliesst nur das Stichwort-Fenster
+    if (e.target?.closest?.('.tagedit')) {
+      if (e.key === 'Escape') closeTags();
+      return;
+    }
     if (e.key === 'Escape') close();
     else if (e.key === 'ArrowLeft') go(-1);
     else if (e.key === 'ArrowRight') go(1);
