@@ -1,9 +1,10 @@
 // Die Ordnerstruktur aus OneDrive als "Bibliothek": Themen, Unterordner, Events, Fotos, Zeitleiste.
 // Reine Rechenfunktionen ohne OneDrive-Zugriff (gut testbar). Eingelesen wird in scan.js.
 //
-// Ein Element (kompakt gespeichert): { id, name, parentId, isFolder, size, taken, modified }
+// Ein Element (kompakt gespeichert): { id, name, parentId, isFolder, size, taken, modified, uploaded }
 //   taken    = Aufnahmedatum laut OneDrive ("JJJJ-MM-TT") oder null
 //   modified = Änderungsdatum der Datei ("JJJJ-MM-TT") oder null
+//   uploaded = wann die Datei auf OneDrive kam (Millisekunden) oder null – für das Titelbild
 
 import { dateFromName, isMediaName, isVideoName } from './media.js';
 
@@ -20,6 +21,7 @@ export function compact(raw) {
     size: raw.size ?? 0,
     taken: day(raw.photo?.takenDateTime),
     modified: day(raw.fileSystemInfo?.lastModifiedDateTime),
+    uploaded: Date.parse(raw.createdDateTime ?? '') || null,
   };
 }
 
@@ -161,19 +163,26 @@ export function timeline(events) {
   return groups;
 }
 
-/** Erstes Foto (kein Video) eines Ordners oder seiner Unterordner – für das Titelbild. */
+/**
+ * Titelbild: das zuletzt hochgeladene Foto des Ordners und aller Unterordner (Video nur, wenn es kein Foto gibt).
+ * Gleichzeitig hochgeladen oder Zeitpunkt unbekannt: das mit dem neueren Aufnahmedatum.
+ */
 export function coverOf(node) {
-  return firstMedia(node, (m) => !isVideoName(m.name)) ?? firstMedia(node, () => true);
+  return latestMedia(node, (m) => !isVideoName(m.name)) ?? latestMedia(node, () => true);
 }
 
-function firstMedia(node, accept) {
-  const own = node.media.find(accept);
-  if (own) return own;
-  for (const c of node.children) {
-    const x = firstMedia(c, accept);
-    if (x) return x;
-  }
-  return null;
+function latestMedia(node, accept) {
+  let best = null;
+  const visit = (n) => {
+    for (const m of n.media) if (accept(m) && (!best || byUpload(m, best) > 0)) best = m;
+    n.children.forEach(visit);
+  };
+  visit(node);
+  return best;
+}
+
+function byUpload(a, b) {
+  return cmp(a.uploaded ?? 0, b.uploaded ?? 0) || byDate(a, b);
 }
 
 function cmp(a, b) {

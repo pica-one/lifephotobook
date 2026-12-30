@@ -69,6 +69,8 @@ function show(img) {
 
 /** Wie oft ein Vorschaubild nach einem Fehler neu geholt wird (mit frischer Adresse von OneDrive). */
 const RETRIES = 2;
+/** Fehlt ein Foto in der gemerkten Ordnerliste und ist sie älter als das, wird sie neu geholt. */
+const LIST_RECHECK_MS = 5000;
 
 /**
  * Bild setzen. Lädt es nicht (Adresse abgelaufen, OneDrive kurz überlastet …): gemerkte Adresse vergessen und nach
@@ -81,19 +83,24 @@ function setSrc(img, url) {
     img.dataset.tries = '0';
   };
   img.onerror = () => {
-    const tries = Number(img.dataset.tries ?? 0);
     img.style.visibility = 'hidden';
     thumbs.delete(img.dataset.item);
     if (img.dataset.folder) folderLoaded.delete(img.dataset.folder); // Ordnerliste beim nächsten Versuch frisch holen
-    if (tries >= RETRIES || !img.isConnected) return;
-    img.dataset.tries = String(tries + 1);
-    setTimeout(() => {
-      if (!img.isConnected) return;
-      queue.push(img);
-      pump();
-    }, 1500 * (tries + 1));
+    retryLater(img, 1500);
   };
   img.src = url;
+}
+
+/** Höchstens RETRIES-mal nochmals versuchen, jedes Mal mit längerer Pause. */
+function retryLater(img, pause) {
+  const tries = Number(img.dataset.tries ?? 0);
+  if (tries >= RETRIES || !img.isConnected) return;
+  img.dataset.tries = String(tries + 1);
+  setTimeout(() => {
+    if (!img.isConnected) return;
+    queue.push(img);
+    pump();
+  }, pause * (tries + 1));
 }
 
 function pump() {
@@ -105,7 +112,12 @@ function pump() {
       .then((url) => {
         if (!img.isConnected) return;
         if (url) setSrc(img, url);
-        else img.style.visibility = 'hidden'; // kein Vorschaubild auf OneDrive: grau statt kaputt
+        else {
+          // Kein Vorschaubild auf OneDrive: grau statt kaputt. Bei neuen Fotos entsteht es erst kurz nach dem
+          // Hochladen, darum etwas später nochmals fragen.
+          img.style.visibility = 'hidden';
+          retryLater(img, 8000);
+        }
       })
       .finally(() => {
         active--;
@@ -119,6 +131,10 @@ async function load(id, folderId) {
   // Titelbild: über die Liste seines Ordners (wie im Fotoraster), nur notfalls einzeln
   if (folderId) {
     await loadFolder(folderId);
+    if (fresh(id)) return thumbs.get(id).thumb;
+    // Liste von vorher, das Foto kam erst danach dazu (gerade hochgeladen): Liste neu holen
+    if (Date.now() - (folderLoaded.get(folderId)?.at ?? 0) > LIST_RECHECK_MS) folderLoaded.delete(folderId);
+    await loadFolder(folderId); // evtl. holt ein anderes Bild die Liste gerade: auf dasselbe Ergebnis warten
     if (fresh(id)) return thumbs.get(id).thumb;
   }
   try {

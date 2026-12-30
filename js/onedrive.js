@@ -358,7 +358,7 @@ export function createOneDrive(getToken, fetchFn = (...a) => fetch(...a)) {
      * onPage(anzahlBisher) für die Fortschrittsanzeige.
      */
     async delta(folderId, deltaLink = null, onPage = () => {}) {
-      const select = 'id,name,size,folder,file,photo,video,fileSystemInfo,parentReference,deleted';
+      const select = 'id,name,size,folder,file,photo,video,fileSystemInfo,parentReference,createdDateTime,deleted';
       let next = deltaLink ?? `${BASE}/me/drive/items/${encodeURIComponent(folderId)}/delta?$select=${select}`;
       const items = [];
       for (;;) {

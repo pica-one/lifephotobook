@@ -6,6 +6,9 @@ import { applyDelta } from './library.js';
 import { ResyncError } from './onedrive.js';
 import * as store from './store.js';
 
+/** Erhöhen, wenn compact() mehr merkt: dann liest jedes Gerät einmal alles neu ein. 2 = mit Hochlade-Zeitpunkt. */
+const TREE_VERSION = 2;
+
 /**
  * Sucht den Ablageordner. Der Bilder-Ordner heisst je nach Konto "Pictures" oder "Bilder":
  * zuerst über den OneDrive-Spezialordner "photos", dann beide Namen ausprobieren.
@@ -31,7 +34,7 @@ export async function findRoot(drive, folderName = 'LifePhotoBook') {
  */
 export async function refresh(drive, root, { full = false, onProgress = () => {} } = {}) {
   let saved = await store.loadTree();
-  if (full || !saved || saved.rootId !== root.id || !saved.deltaLink) saved = null;
+  if (full || !saved || saved.rootId !== root.id || !saved.deltaLink || saved.version !== TREE_VERSION) saved = null;
   const items = new Map((saved?.items ?? []).map((i) => [i.id, i]));
   let result;
   try {
@@ -42,7 +45,7 @@ export async function refresh(drive, root, { full = false, onProgress = () => {}
     return refresh(drive, root, { full: true, onProgress });
   }
   applyDelta(items, result.items);
-  const tree = { rootId: root.id, rootPath: root.path, deltaLink: result.deltaLink, scannedAt: Date.now(), items: [...items.values()] };
+  const tree = { version: TREE_VERSION, rootId: root.id, rootPath: root.path, deltaLink: result.deltaLink, scannedAt: Date.now(), items: [...items.values()] };
   await store.saveTree(tree);
   return { items, changed: result.items.length, scannedAt: tree.scannedAt };
 }
